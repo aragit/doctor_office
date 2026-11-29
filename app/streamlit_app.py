@@ -1117,6 +1117,28 @@ if st.session_state.pipeline_result:
             )
         st.markdown(f'<div class="soap-grid">{cards_html}</div>', unsafe_allow_html=True)
 
+    def _format_coding_domain(key: str, value) -> tuple[str, str]:
+        raw = re.sub(r"[_\-]+", " ", str(key)).strip()
+        raw = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw)
+        raw = re.sub(r"\b(level|count)([A-Za-z]+|\d+)\b", r"\1 \2", raw, flags=re.IGNORECASE)
+        words = [w[:1].upper() + w[1:].lower() for w in raw.split()]
+        shown = "" if value is None else str(value).strip()
+        if isinstance(value, str) and shown:
+            shown = shown[:1].upper() + shown[1:]
+        levels = {"low", "moderate", "high", "straightforward"}
+        if "Level" in words:
+            pos = words.index("Level")
+            embedded = words[pos + 1] if pos + 1 < len(words) and words[pos + 1].lower() in levels else ""
+            words = words[:pos] + words[pos + (2 if embedded else 1):]
+            if embedded and not shown:
+                shown = embedded
+        if shown and words and words[-1].lower() == shown.lower():
+            words = words[:-1]
+        label = " ".join(words) or str(key)
+        if len(words) > 1 and (words[-1].isdigit() or words[-1].lower() in levels):
+            label = " ".join(words[:-1]) + ": " + words[-1]
+        return (f"{label}:", shown) if shown else (label, "")
+
     def render_coding_results(coding: dict, meta: dict = None):
         primary = coding.get("primary_icd10", "—")
         secondary = coding.get("secondary_icd10", [])
@@ -1144,7 +1166,11 @@ if st.session_state.pipeline_result:
         domains_html = ""
         if domains:
             for domain, level in domains.items():
-                domains_html += f'<div class="cpt-detail__row"><span class="cpt-detail__label">{domain.title()}</span><span class="cpt-detail__value">{level}</span></div>'
+                label, value = _format_coding_domain(domain, level)
+                domains_html += (
+                    f'<div class="cpt-detail__row"><span class="cpt-detail__label">'
+                    f'{escape(label)}</span><span class="cpt-detail__value">{escape(value)}</span></div>'
+                )
 
         st.markdown(f"""
         <div class="coding-section">

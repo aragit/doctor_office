@@ -518,11 +518,12 @@ def _extract_visit_field_text(visit_context: Optional[Dict[str, Any]], keys: Tup
     """Extract formatted `key: value` lines for selected visit_context fields."""
     if not visit_context:
         return ""
+    aliases = {"blood_pressure": "bp", "weight_kg": "weight"}
     lines = []
     for key in keys:
         val = visit_context.get(key)
         if val is not None and str(val).strip():
-            lines.append(f"{key}: {val}")
+            lines.append(f"{aliases.get(key, key)}: {val}")
     return "\n".join(lines)
 
 
@@ -538,6 +539,8 @@ def validate_numeric_grounding(
     Today's encounter values in `visit_context` take priority over historical
     values in `patient_context` so prior-visit numbers (e.g. last visit BP) do
     not trigger false mismatch alerts when today's encounter reading matches.
+    A reading matching any supplied value is accepted, even when other values
+    (home readings, prior visits) appear in the same context text.
 
     Returns list of quality flags for discrepancies (non-blocking, advisory).
     """
@@ -581,27 +584,23 @@ def validate_numeric_grounding(
             continue
 
         if prefer_visit_first:
-            visit_matches = re.findall(pattern, visit_text, re.IGNORECASE)
-            if visit_matches:
-                ground_val = visit_matches[0]
-                source_label = "visit context"
-            else:
-                patient_matches = re.findall(pattern, patient_text, re.IGNORECASE)
-                if not patient_matches:
-                    continue
-                ground_val = patient_matches[0]
+            ground_matches = re.findall(pattern, visit_text, re.IGNORECASE)
+            source_label = "visit context"
+            if not ground_matches:
+                ground_matches = re.findall(pattern, patient_text, re.IGNORECASE)
                 source_label = "patient context"
         else:
             ground_matches = re.findall(pattern, combined_grounding_text, re.IGNORECASE)
-            if not ground_matches:
-                continue
-            ground_val = ground_matches[0]
             source_label = "visit/patient context"
 
-        soap_val = soap_matches[0]
-        if ground_val != soap_val:
+        if not ground_matches:
+            continue
+
+        unexpected = [val for val in soap_matches if val not in ground_matches]
+        if unexpected:
             flags.append(
-                f"Numeric mismatch: {label} in SOAP ({soap_val}) differs from {source_label} ({ground_val})"
+                f"Numeric mismatch: {label} in SOAP ({unexpected[0]}) differs from "
+                f"{source_label} ({ground_matches[0]})"
             )
 
     high_risk_qualifiers = [

@@ -57,3 +57,28 @@ def test_empty_visit_context_still_yields_no_block():
     assert build_visit_context_block({}) == ""
     assert build_visit_context_block(None) == ""
     assert build_visit_context_block({"hpi": "   ", "blood_pressure": ""}) == ""
+
+
+def test_p001_blood_pressure_is_consistent_and_grounded():
+    """Today's 150/94 is canonical; last visit's 148/92 is not a mismatch."""
+    from utils.validation import validate_numeric_grounding
+
+    patients = json.loads(FIXTURE.read_text())
+    p001 = next(p for p in patients if p["patient_id"] == "P001")
+    visit = p001["visit_context"]
+    assert visit["blood_pressure"] == "150/94"
+    assert "150/94" in visit["vitals_note"]
+    assert "150/88" not in json.dumps(p001)
+
+    soap = {
+        "subjective": "Increased fatigue.",
+        "objective": "BP 150/94. HbA1c 7.8%.",
+        "assessment": "1. Hypertension with elevated BP 150/94.",
+        "plan": "Recheck home BP.",
+    }
+    flags = validate_numeric_grounding(soap, p001["patient_context"], visit)
+    assert not any("blood pressure" in flag.lower() for flag in flags), flags
+
+    invented = {**soap, "objective": "BP 150/88."}
+    flags = validate_numeric_grounding(invented, p001["patient_context"], visit)
+    assert any("blood pressure" in flag.lower() for flag in flags), flags
