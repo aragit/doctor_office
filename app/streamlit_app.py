@@ -32,6 +32,7 @@ import json
 import logging
 import re
 import time
+from html import escape
 from pathlib import Path
 from typing import List
 import streamlit as st
@@ -66,150 +67,326 @@ CLINICAL_CSS = """
   --success: #16A34A;
   --warning: #D97706;
   --info: #2563EB;
+  --flag-bg: #BF360C;
+  --flag-border: #7C2D12;
+  --flag-text: #FFFFFF;
   --shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
   --shadow-hover: 0 4px 12px rgba(0,0,0,0.08), 0 2px 4px rgba(0,0,0,0.04);
   --radius: 12px;
   --radius-sm: 8px;
 }
 
+/* Base */
 .stApp, .stApp > div, .stApp > div > div, .main, .main > div {
   background: var(--bg) !important;
   color: var(--text) !important;
 }
 
-.stApp, .stApp * { color: var(--text) !important; }
-.stTextInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"] > div {
-  background: white !important; color: var(--text) !important; border: 1px solid var(--border) !important;
+/* ========== BUTTONS (keep white text) ========== */
+.stButton > button,
+.stButton > button p,
+.stButton > button span,
+.stButton > button div {
+  color: white !important;
+  border-radius: var(--radius-sm) !important;
+  font-weight: 500 !important;
 }
-.stSelectbox label, .stMultiSelect label, .stNumberInput label, .stDateInput label,
-.stTimeInput label, .stFileUploader label, .stSlider label, .stRadio > label,
-.stCheckbox > label, .stMarkdown, .stMarkdown p, .stMarkdown div, .stMarkdown span,
-.stCaption, .stText, .stHeader, .stSubheader, .stTitle, h1, h2, h3, h4, h5, h6, p, span, div, label {
+.stButton > button[kind="primary"],
+.stButton > button[kind="primary"] p,
+.stButton > button[kind="primary"] span {
+  background: var(--primary) !important;
+  border-color: var(--primary) !important;
+  color: white !important;
+}
+.stButton > button[kind="primary"]:hover,
+.stButton > button[kind="primary"]:hover p,
+.stButton > button[kind="primary"]:hover span {
+  background: var(--primary-hover) !important;
+  color: white !important;
+}
+.stButton > button[kind="secondary"],
+.stButton > button[kind="secondary"] p,
+.stButton > button[kind="secondary"] span {
+  background: var(--secondary) !important;
+  border-color: var(--secondary) !important;
+  color: white !important;
+}
+.stButton > button[kind="secondary"]:hover,
+.stButton > button[kind="secondary"]:hover p,
+.stButton > button[kind="secondary"]:hover span {
+  background: var(--secondary-hover) !important;
+  color: white !important;
+}
+.decision-bar .stButton > button,
+.decision-bar .stButton > button p,
+.decision-bar .stButton > button span,
+.decision-bar .stButton > button[kind="primary"]:hover,
+.decision-bar .stButton > button[kind="secondary"]:hover {
+  color: white !important;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.3) !important;
+}
+
+/* ========== SELECT / DROPDOWN ========== */
+.stSelectbox > div > div,
+.stSelectbox [data-baseweb="select"] > div,
+div[data-baseweb="select"] > div {
+  background-color: white !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+
+.stSelectbox [data-baseweb="select"] span,
+.stSelectbox [data-baseweb="select"] div,
+div[data-baseweb="select"] span,
+div[data-baseweb="select"] div,
+.stSelectbox [data-baseweb="select"] [data-testid="stMarkdownContainer"],
+.stSelectbox input {
   color: var(--text) !important;
 }
 
-.stButton > button[kind="primary"], .stButton > button[kind="primary"]:hover,
-.stButton > button[kind="secondary"], .stButton > button[kind="secondary"]:hover {
-  color: white !important;
+[data-baseweb="popover"],
+[data-baseweb="menu"],
+ul[role="listbox"] {
+  background-color: white !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: var(--shadow-hover) !important;
 }
 
-.decision-bar .stButton > button { color: white !important; }
+[data-baseweb="popover"] li,
+[data-baseweb="menu"] li,
+ul[role="listbox"] li,
+[role="option"] {
+  background-color: white !important;
+  color: var(--text) !important;
+}
+
+[role="option"]:hover,
+[aria-selected="true"],
+[data-baseweb="popover"] li:hover {
+  background-color: #F1F5F9 !important;
+  color: var(--primary) !important;
+}
+
+/* ========== Inputs & Typography ========== */
+.stTextInput input, .stTextArea textarea {
+  background: white !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+
+.stSelectbox label, .stMultiSelect label, .stNumberInput label,
+.stMarkdown, .stMarkdown p, .stCaption, .stText,
+h1, h2, h3, h4, h5, h6, p, span, div, label {
+  color: var(--text) !important;
+}
 
 .top-bar {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  padding: 0.75rem 1.1rem !important;
-  background: var(--card) !important;
-  border: 1px solid var(--border) !important;
-  border-radius: var(--radius) !important;
-  box-shadow: var(--shadow) !important;
-  margin-bottom: 1rem !important;
+  display: flex !important; align-items: center !important; justify-content: space-between !important;
+  padding: 0.75rem 1.1rem !important; background: var(--card) !important;
+  border: 1px solid var(--border) !important; border-radius: var(--radius) !important;
+  box-shadow: var(--shadow) !important; margin-bottom: 1rem !important;
 }
 .top-bar__brand { font-weight: 700 !important; font-size: 1.1rem !important; color: var(--primary) !important; }
-.top-bar__actions { display: flex !important; gap: 0.75rem !important; align-items: center !important; }
 
 .status-banner {
   display: flex !important; align-items: center !important; gap: 1rem !important;
   padding: 1rem 1.25rem !important; border-radius: var(--radius) !important;
-  margin-bottom: 0.75rem !important; font-weight: 500 !important; font-size: 0.95rem !important;
-  width: 100% !important; box-sizing: border-box !important;
+  margin-bottom: 0.75rem !important; font-weight: 500 !important; width: 100% !important;
 }
 .status-banner--clean { background: #ECFDF5 !important; border: 1px solid #A7F3D0 !important; color: #065F46 !important; }
 .status-banner--flags { background: #FFFAEB !important; border: 1px solid #FDE68A !important; color: #92400E !important; }
 .status-banner--review { background: #FEF2F2 !important; border: 1px solid #FECACA !important; color: #991B1B !important; }
-.status-banner__icon { flex-shrink: 0 !important; font-size: 1.25rem !important; }
-.status-banner__content { flex: 1 !important; display: flex !important; flex-direction: column !important; gap: 0.25rem !important; }
-.status-banner__title { font-weight: 600 !important; }
-.status-banner__meta { display: flex !important; gap: 1.5rem !important; font-size: 0.8rem !important; opacity: 0.88 !important; flex-wrap: wrap !important; }
-.status-banner__meta span { display: flex !important; align-items: center !important; gap: 0.35rem !important; }
 
 .patient-card { background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius) !important; padding: 1rem !important; box-shadow: var(--shadow) !important; }
-.patient-card__header { display: flex !important; align-items: baseline !important; gap: 0.75rem !important; margin-bottom: 0.75rem !important; padding-bottom: 0.75rem !important; border-bottom: 1px solid var(--border) !important; }
-.patient-card__name { font-size: 1.1rem !important; font-weight: 600 !important; color: var(--text) !important; }
 .patient-card__id { font-size: 0.8rem !important; color: var(--text-muted) !important; background: var(--bg) !important; padding: 0.15rem 0.5rem !important; border-radius: 9999px !important; }
-.patient-card__demographics { display: flex !important; gap: 1rem !important; font-size: 0.85rem !important; color: var(--text-muted) !important; margin-bottom: 0.75rem !important; }
-.patient-card__section { margin-bottom: 0.75rem !important; }
-.patient-card__section-title { font-size: 0.7rem !important; text-transform: uppercase !important; letter-spacing: 0.05em !important; color: var(--text-muted) !important; margin-bottom: 0.4rem !important; font-weight: 600 !important; }
-.patient-card__pills { display: flex !important; flex-wrap: wrap !important; gap: 0.35rem !important; }
-.pill { display: inline-flex !important; align-items: center !important; gap: 0.35rem !important; padding: 0.25rem 0.6rem !important; font-size: 0.75rem !important; border-radius: 9999px !important; border: 1px solid transparent !important; }
-.pill--condition { background: #E0F2FE !important; color: #0369A1 !important; border-color: #BAE6FD !important; }
-.pill--medication { background: #F3E8FF !important; color: #7C3AED !important; border-color: #E9D5FF !important; }
-.pill--allergy { background: #FEF2F2 !important; color: #DC2626 !important; border-color: #FECACA !important; }
-.pill--value { background: #ECFDF5 !important; color: #065F46 !important; border-color: #A7F3D0 !important; }
-.pill--empty { background: var(--bg) !important; color: var(--text-muted) !important; border-color: var(--border) !important; font-style: italic !important; }
+.patient-card__pills, .coding-badges {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 0.4rem !important;
+  margin-top: 0.35rem !important;
+  margin-bottom: 0.5rem !important;
+}
 
-.soap-grid { display: grid !important; grid-template-columns: repeat(2, 1fr) !important; gap: 1rem !important; margin-bottom: 1rem !important; width: 100% !important; }
-@media (max-width: 900px) { .soap-grid { grid-template-columns: 1fr !important; } }
-.soap-card { background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius) !important; padding: 1rem !important; box-shadow: var(--shadow) !important; height: 100% !important; }
-.soap-card__header { display: flex !important; align-items: center !important; gap: 0.5rem !important; margin-bottom: 0.75rem !important; padding-bottom: 0.5rem !important; border-bottom: 1px solid var(--border) !important; }
-.soap-card__icon { font-size: 1.1rem !important; }
-.soap-card__title { font-weight: 600 !important; font-size: 0.95rem !important; color: var(--text) !important; }
-.soap-card__content { line-height: 1.6 !important; color: var(--text) !important; white-space: pre-wrap !important; word-wrap: break-word !important; min-height: 120px; }
+/* ========== ROUNDED PILL CHIPS & CODING BADGES ========== */
+.pill,
+.badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.3rem !important;
+  padding: 0.25rem 0.7rem !important;
+  border-radius: 9999px !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  margin: 0.2rem 0.3rem 0.2rem 0 !important;
+  border: 1px solid transparent !important;
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04) !important;
+  vertical-align: middle !important;
+}
 
-.coding-section { background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius) !important; padding: 1.25rem !important; margin-bottom: 1rem !important; box-shadow: var(--shadow) !important; }
-.coding-section__header { display: flex !important; align-items: center !important; justify-content: space-between !important; margin-bottom: 1rem !important; padding-bottom: 0.75rem !important; border-bottom: 1px solid var(--border) !important; }
-.coding-section__title { font-weight: 600 !important; font-size: 1rem !important; color: var(--text) !important; }
-.coding-badges { display: flex !important; flex-wrap: wrap !important; gap: 0.5rem !important; margin-bottom: 1rem !important; }
-.badge { display: inline-flex !important; align-items: center !important; gap: 0.4rem !important; padding: 0.35rem 0.75rem !important; font-size: 0.8rem !important; font-weight: 500 !important; border-radius: var(--radius-sm) !important; border: 1px solid !important; }
-.badge--primary { background: #F0FDFA !important; color: #0E7490 !important; border-color: #99F6E4 !important; }
-.badge--secondary { background: #EFF6FF !important; color: #2563EB !important; border-color: #BFDBFE !important; }
-.badge--cpt { background: #FEF9C3 !important; color: #854D0E !important; border-color: #FDE047 !important; }
-.badge--fast { background: #ECFDF5 !important; color: #16A34A !important; border-color: #A7F3D0 !important; font-size: 0.7rem !important; text-transform: uppercase !important; letter-spacing: 0.05em !important; }
-.cpt-detail { background: var(--bg) !important; border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; padding: 1rem !important; margin-top: 0.75rem !important; }
-.cpt-detail__row { display: flex !important; justify-content: space-between !important; padding: 0.4rem 0 !important; border-bottom: 1px solid var(--border) !important; }
-.cpt-detail__row:last-child { border-bottom: none !important; }
-.cpt-detail__label { color: var(--text-muted) !important; font-size: 0.85rem !important; }
-.cpt-detail__value { font-weight: 500 !important; color: var(--text) !important; }
-.justification-box { background: var(--bg) !important; border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; padding: 1rem !important; margin-top: 0.75rem !important; font-size: 0.85rem !important; line-height: 1.6 !important; color: var(--text) !important; }
+.pill--condition {
+  background: #E0F2FE !important;
+  color: #0369A1 !important;
+  border-color: #BAE6FD !important;
+}
+.pill--medication {
+  background: #F3E8FF !important;
+  color: #6D28D9 !important;
+  border-color: #DDD6FE !important;
+}
+.pill--allergy {
+  background: #FEF2F2 !important;
+  color: #B91C1C !important;
+  border-color: #FECACA !important;
+}
+.pill--value {
+  background: #ECFDF5 !important;
+  color: #047857 !important;
+  border-color: #A7F3D0 !important;
+}
+.pill--empty {
+  background: #F1F5F9 !important;
+  color: #475569 !important;
+  border-color: #E2E8F0 !important;
+}
 
-.decision-bar { display: flex !important; gap: 0.75rem !important; margin-top: 1rem !important; padding-top: 1rem !important; border-top: 1px solid var(--border) !important; flex-wrap: wrap !important; }
-.decision-bar .stButton > button { flex: 1 !important; min-width: 180px !important; }
+.badge--primary {
+  background: #ECFEFF !important;
+  color: #0E7490 !important;
+  border-color: #A5F3FC !important;
+}
+.badge--secondary {
+  background: #F1F5F9 !important;
+  color: #334155 !important;
+  border-color: #CBD5E1 !important;
+}
+.badge--cpt {
+  background: #FEF9C3 !important;
+  color: #854D0E !important;
+  border-color: #FDE047 !important;
+}
+.badge--fast {
+  background: #DCFCE7 !important;
+  color: #15803D !important;
+  border-color: #86EFAC !important;
+}
 
-.stApp header { display: none !important; }
-.stApp footer { display: none !important; }
-.stDeployButton { display: none !important; }
-#MainMenu { display: none !important; }
+.soap-grid { display: grid !important; grid-template-columns: repeat(2, 1fr) !important; gap: 1rem !important; }
+.soap-card { background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius) !important; padding: 1rem !important; }
+
+.coding-section { background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius) !important; padding: 1.25rem !important; }
+.coding-section__header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  margin-bottom: 0.4rem !important;
+}
+
+.review-summary {
+  background: var(--card) !important; border: 1px solid var(--border) !important;
+  border-left: 3px solid var(--primary) !important; border-radius: var(--radius) !important;
+  padding: 1rem 1.25rem !important;
+}
+
+.stApp header, .stApp footer, .stDeployButton, #MainMenu { display: none !important; }
 .block-container { padding-top: 1rem !important; padding-bottom: 2rem !important; }
 
-.stTabs [data-baseweb="tab-list"] { gap: 0.25rem !important; background: transparent !important; border-bottom: 1px solid var(--border) !important; padding-bottom: 0 !important; }
-.stTabs [data-baseweb="tab"] { background: transparent !important; border: none !important; border-radius: var(--radius-sm) var(--radius-sm) 0 0 !important; padding: 0.625rem 1rem !important; font-weight: 500 !important; color: var(--text-muted) !important; transition: all 0.15s ease !important; }
-.stTabs [aria-selected="true"] { color: var(--primary) !important; border-bottom: 2px solid var(--primary) !important; background: var(--card) !important; }
-
-.streamlit-expanderHeader, .stExpander .streamlit-expanderContent,
-.streamlit-expanderContent [data-testid="stExpanderDetails"],
-.approve-preview-content { background: var(--bg) !important; color: var(--text) !important; }
-.streamlit-expanderContent *, .stExpander .streamlit-expanderContent *, .approve-preview-content * { color: var(--text) !important; }
-
-.stAlert { background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; color: var(--text) !important; }
-.stAlert * { color: var(--text) !important; }
-
-.stButton > button { border-radius: var(--radius-sm) !important; font-weight: 500 !important; transition: all 0.15s ease !important; }
-.stButton > button[kind="primary"] { background: var(--primary) !important; border-color: var(--primary) !important; }
-.stButton > button[kind="primary"]:hover { background: var(--primary-hover) !important; border-color: var(--primary-hover) !important; }
-.stButton > button[kind="secondary"] { background: var(--secondary) !important; border-color: var(--secondary) !important; }
-.stButton > button[kind="secondary"]:hover { background: var(--secondary-hover) !important; border-color: var(--secondary-hover) !important; }
-
 section[data-testid="stSidebar"] { background: var(--card) !important; border-right: 1px solid var(--border) !important; }
-.stCodeBlock, .stCodeBlock > div { border-radius: var(--radius-sm) !important; border: 1px solid var(--border) !important; }
 
-.stTextInput > div > div > input, .stTextArea > div > div > textarea {
-  background: white !important; color: var(--text) !important;
+/* ========== FIX: st.json / Pipeline Metadata / Raw JSON ========== */
+.stJson,
+div[data-testid="stJson"],
+.stCodeBlock,
+.stCodeBlock pre,
+.stCodeBlock code,
+pre, code {
+  background-color: #F8FAFC !important;
+  color: #0F172A !important;
+  border: 1px solid #E2E8F0 !important;
 }
-.stSelectbox > div > div { background: white !important; }
 
-[data-baseweb="popover"] {
-  background: white !important; border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; box-shadow: var(--shadow-hover) !important;
+.stJson *,
+div[data-testid="stJson"] *,
+.stCodeBlock *,
+.stCodeBlock pre *,
+.stCodeBlock code * {
+  color: #0F172A !important;
+  background-color: transparent !important;
 }
-[data-baseweb="popover"] * { color: var(--text) !important; }
-[data-baseweb="popover"] [role="option"] { background: white !important; color: var(--text) !important; padding: 0.5rem 1rem !important; }
-[data-baseweb="popover"] [role="option"]:hover, [data-baseweb="popover"] [aria-selected="true"] { background: var(--bg) !important; color: var(--primary) !important; }
-[data-baseweb="popover"] [role="option"]:focus { outline: none !important; box-shadow: inset 2px 0 0 var(--primary) !important; }
 
-.stForm label, .stWidgetLabel { color: var(--text) !important; font-weight: 500 !important; }
+/* ========== FIX: Expanders (collapsed, open, hover, focus) ========== */
+[data-testid="stExpander"],
+[data-testid="stExpander"] details,
+.streamlit-expanderHeader {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+  border: 1px solid #CBD5E1 !important;
+  border-radius: 8px !important;
+}
+
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] summary:hover,
+[data-testid="stExpander"] summary:focus,
+[data-testid="stExpander"] summary:active,
+[data-testid="stExpander"] details[open] > summary,
+[data-testid="stExpander"] details[open] > summary:hover,
+.streamlit-expanderHeader:hover {
+  background-color: #F1F5F9 !important;
+  color: #0F172A !important;
+}
+
+[data-testid="stExpander"] summary *,
+[data-testid="stExpander"] summary svg,
+.streamlit-expanderHeader * {
+  color: #0F172A !important;
+  fill: #0F172A !important;
+  background-color: transparent !important;
+}
+
+[data-testid="stExpanderDetails"],
+.streamlit-expanderContent {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+}
+
+/* ========== FIX: Quality & Safety Flags (Dark Orange bg + Bold White text) ========== */
+div[data-testid="stExpanderDetails"] div.flag-item-darkorange,
+div[data-testid="stExpanderDetails"] [data-testid="stAlert"],
+div[data-testid="stExpanderDetails"] [data-testid="stNotification"],
+div[data-testid="stExpanderDetails"] [data-testid="stAlertContainer"],
+div[data-testid="stExpanderDetails"] div[role="alert"] {
+  background-color: #BF360C !important;
+  border: 1px solid #7C2D12 !important;
+  border-radius: 8px !important;
+  color: #FFFFFF !important;
+  font-weight: 700 !important;
+  padding: 0.65rem 0.9rem !important;
+  margin-bottom: 0.5rem !important;
+}
+
+div[data-testid="stExpanderDetails"] div.flag-item-darkorange *,
+div[data-testid="stExpanderDetails"] [data-testid="stAlert"] *,
+div[data-testid="stExpanderDetails"] [data-testid="stNotification"] *,
+div[data-testid="stExpanderDetails"] [data-testid="stAlertContainer"] *,
+div[data-testid="stExpanderDetails"] div[role="alert"] * {
+  color: #FFFFFF !important;
+  font-weight: 700 !important;
+  background-color: transparent !important;
+}
+
+/* ========== FIX: Multiselect in Demo Batch Runner ========== */
+.stMultiSelect [data-baseweb="select"] > div {
+  background-color: white !important;
+  color: #0F172A !important;
+}
+
+.stMultiSelect [data-baseweb="tag"] {
+  background-color: #E0F2FE !important;
+  color: #0369A1 !important;
+  border: 1px solid #BAE6FD !important;
+}
 </style>
 """
-
 st.markdown(CLINICAL_CSS, unsafe_allow_html=True)
 
 # Initialize session state
@@ -1008,6 +1185,7 @@ if st.session_state.pipeline_result:
 
         from utils.review_state import approval_preview
         draft_recorded = bool((meta.get("memory") or {}).get("saved")) and not review_state.in_history
+        preview = None
         if review_state.allow_approve or review_state.allow_request_changes:
             preview = approval_preview(
                 result,
@@ -1018,17 +1196,50 @@ if st.session_state.pipeline_result:
                 memory_enabled=bool(use_memory),
                 draft_recorded=draft_recorded,
             )
-            with st.expander("📋 What Approve will do", expanded=True):
-                st.markdown('<div class="approve-preview-content">', unsafe_allow_html=True)
-                st.markdown(f"**{preview.summary}**")
-                if preview.warning:
-                    st.warning(preview.warning)
-                for line in preview.detail_lines:
-                    st.markdown(f"- {line}")
-                st.markdown('</div>', unsafe_allow_html=True)
+
+        primary_raw = str(coding.get("primary_icd10") or "").strip()
+        if " - " in primary_raw:
+            primary_code, primary_desc = primary_raw.split(" - ", 1)
+        else:
+            primary_code, primary_desc = primary_raw, ""
+        primary_text = (
+            f"{primary_code.strip()} — {primary_desc.strip()}"
+            if primary_desc.strip() else (primary_code or "—")
+        )
+
+        cpt_grounding = coding.get("cpt_grounding") or {}
+        cpt_code = str(cpt_grounding.get("cpt_code") or "").strip()
+        mdm_level = str(cpt_grounding.get("overall_mdm_level") or "").strip()
+        if not cpt_code:
+            cpt_suggestions = coding.get("cpt_suggestions") or []
+            if cpt_suggestions:
+                first_cpt = str(cpt_suggestions[0])
+                cpt_code = first_cpt.split(" - ", 1)[0].strip()
+        if cpt_code and mdm_level:
+            cpt_text = f"{cpt_code} ({mdm_level} MDM)"
+        elif cpt_code:
+            cpt_text = cpt_code
+        else:
+            cpt_text = "—"
+
+        visible_flags = [f for f in (result.get("quality_flags") or [])
+                         if not str(f).startswith("Cleanup:")]
+        flag_count = len(visible_flags)
+
+        st.markdown(f"""
+        <div class="review-summary">
+            <div class="review-summary__lead">This draft is ready for physician review.</div>
+            <ul class="review-summary__list">
+                <li><span class="review-summary__label">Primary:</span> {escape(primary_text)}</li>
+                <li><span class="review-summary__label">CPT:</span> {escape(cpt_text)}</li>
+                <li><span class="review-summary__label">Quality flags:</span> {flag_count} informational</li>
+                <li><span class="review-summary__label">On Approve:</span> Assessment and Plan will be saved as the official note for this visit and promoted into the patient's longitudinal history.</li>
+            </ul>
+        </div>
+        """, unsafe_allow_html=True)
 
         st.markdown('<div class="decision-bar">', unsafe_allow_html=True)
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3 = st.columns([1.4, 1, 1])
         with col1:
             if st.button("✅ Approve & Promote to History", type="primary", use_container_width=True,
                          disabled=not review_state.allow_approve, key="btn_approve"):
@@ -1061,6 +1272,23 @@ if st.session_state.pipeline_result:
                 st.session_state.review_error = None
                 st.rerun()
         st.markdown('</div>', unsafe_allow_html=True)
+
+        if preview is not None:
+            with st.expander("What Approve will do", expanded=False):
+                st.markdown('<div class="approve-preview-content">', unsafe_allow_html=True)
+                st.markdown(f"**{preview.summary}**")
+                if preview.warning:
+                    st.warning(preview.warning)
+                for line in preview.detail_lines:
+                    st.markdown(f"- {line}")
+                st.markdown('</div>', unsafe_allow_html=True)
+
+        with st.expander("Technical details", expanded=False):
+            st.write(f"**Patient:** {display_patient.get('name', 'Unknown')} ({display_patient.get('patient_id', '—')})")
+            st.write(f"**Chief complaint:** {chief_complaint or '—'}")
+            st.write(f"**Coding path:** {meta.get('coding_path', 'slow')}")
+            st.write(f"**Quality flags:** {flag_count}")
+            st.write(f"**Visit id:** {(meta.get('memory') or {}).get('visit_id', '—')}")
 
         if review_state.allow_revise:
             st.markdown("---")
