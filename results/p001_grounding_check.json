@@ -1,0 +1,104 @@
+{
+  "benchmark_meta": {
+    "timestamp": "2026-11-28T08:04:08.029561+00:00",
+    "case": {
+      "patient_id": "P001",
+      "patient_name": "John Doe",
+      "is_synthetic": true,
+      "specialty": "general_internal_medicine",
+      "chief_complaint": "Follow-up for diabetes and hypertension. Fatigue for 3 weeks.",
+      "patient_context": "Patient: John Doe, 58yo male\nConditions: Type 2 Diabetes, Hypertension\nMedications: Metformin 500mg BID, Lisinopril 10mg daily\nAllergies: Penicillin\nLast Visit: Blood pressure 148/92. HbA1c 7.8%. Advised lifestyle changes and medication adherence.",
+      "visit_context": {
+        "hpi": "Fatigue for 3 weeks. Mild to moderate. No associated chest pain, shortness of breath, or other symptoms reported.",
+        "blood_pressure": "148/92",
+        "heart_rate": "78",
+        "temperature": "98.4",
+        "respiratory_rate": "16",
+        "spo2": "97",
+        "weight_kg": "72.5",
+        "bmi": "26.4",
+        "physical_exam": "Dry mucous membranes. No peripheral edema. Foot skin intact, sensation intact to monofilament.",
+        "additional_findings": "HbA1c 7.8% (was 7.2). Urine microalbumin 42 mg/g. CXR: no infiltrate.",
+        "vitals_note": "Seated BP, repeat 148/90. Pain 3/10 with movement."
+      },
+      "retrieved_notes": "",
+      "mode": "fast",
+      "use_memory": true
+    },
+    "iterations": 1,
+    "mode": "fast",
+    "use_memory": true,
+    "llm_base_url": "http://127.0.0.1:11434/v1",
+    "llm_model_name": "qwen2.5:1.5b"
+  },
+  "results": [
+    {
+      "total_seconds": 38.86,
+      "timing": {
+        "total_seconds": 38.86,
+        "memory_load_seconds": 0.0,
+        "scribe_seconds": 38.8,
+        "cleanup_seconds": 0.0,
+        "coding_seconds": 0.0,
+        "validation_seconds": 0.0,
+        "supervisor_seconds": 0.0,
+        "memory_save_seconds": 0.0,
+        "human_review_seconds": null
+      },
+      "model_used": "qwen2.5:1.5b",
+      "mode": "fast",
+      "pipeline_version": "3.1-supervisor-revalidate",
+      "steps_completed": [
+        "memory_load",
+        "scribe",
+        "cleanup",
+        "coding",
+        "validation",
+        "supervisor",
+        "memory_save"
+      ],
+      "quality_flags": [
+        "Fast Path: deterministic CPT 99214 (MDM moderate)"
+      ],
+      "supervisor": {
+        "retry_count": 0,
+        "needs_human_review": false,
+        "applied": [],
+        "feedback": []
+      },
+      "control_flow": {
+        "auto_fix_applied": false,
+        "auto_fix_rounds": 0,
+        "revalidations": 0,
+        "final_route": "memory_save_node",
+        "final_decision": "finalize",
+        "escalation_reason": ""
+      },
+      "symptom_coding": {
+        "candidates": [],
+        "coding_added": [],
+        "supervisor_added": []
+      },
+      "memory": {
+        "patient_id": "P001",
+        "visit_id": "visit-38",
+        "visit_status": "draft",
+        "approved_visit_count": 1,
+        "draft_visit_count": 9,
+        "memory_context_used": true
+      },
+      "token_usage": {},
+      "coding_result_summary": {
+        "primary_icd10": "E11.9 - Type 2 diabetes mellitus without complications",
+        "secondary_count": 0,
+        "cpt": "99214 - Office visit, established patient, moderate medical decision making"
+      },
+      "raw_result_keys": [
+        "coding_result",
+        "metadata",
+        "quality_flags",
+        "soap_note"
+      ]
+    }
+  ]
+}

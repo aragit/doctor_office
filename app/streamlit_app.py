@@ -1137,7 +1137,8 @@ if st.session_state.pipeline_result:
         label = " ".join(words) or str(key)
         if len(words) > 1 and (words[-1].isdigit() or words[-1].lower() in levels):
             label = " ".join(words[:-1]) + ": " + words[-1]
-        return (f"{label}:", shown) if shown else (label, "")
+        label = label.rstrip(": ")
+        return (f"{label}: ", shown) if shown else (label, "")
 
     def render_coding_results(coding: dict, meta: dict = None):
         primary = coding.get("primary_icd10", "—")
