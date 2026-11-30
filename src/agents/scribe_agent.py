@@ -60,6 +60,7 @@ _TEST_PATTERNS = {
     "ECG": r"(?:ecg|ekg|electrocardiogram)",
     "CBC": r"(?:cbc|complete blood count)",
     "BMP": r"(?:bmp|basic metabolic panel|metabolic panel)",
+    "CMP": r"(?:cmp|comprehensive metabolic panel)",
     "creatinine": r"creatinine",
     "glucose": r"\bglucose\b",
     "HbA1c": r"(?:hba1c|hemoglobin a1c|\ba1c\b)",
@@ -185,10 +186,15 @@ _MONITORING_RE = re.compile(
     r"glucose|symptom|symptoms|check)\b", re.IGNORECASE,
 )
 _NUTRITION_RE = re.compile(
-    r"\b(?:diet|dietary|nutrition|food|sodium|salt|carb(?:ohydrate)?|calorie|"
-    r"low[- ]fat|low[- ]sodium|hydration|fluids?)\b", re.IGNORECASE,
+    r"\b(?:diet|dietary|nutrition|foods?|sodium|salt|carb(?:ohydrate)?s?|calories?|"
+    r"low[- ]fat|low[- ]sodium|hydration|fluids?|sugar|sugary|fiber|refined)\b",
+    re.IGNORECASE,
 )
-_DIET_RE = _NUTRITION_RE
+_DIET_RE = re.compile(
+    r"\b(?:low[- ]?(?:carb|carbohydrate|fat|sodium|cholesterol|sugar)|"
+    r"keto(?:genic)?|vegan|vegetarian|gluten[- ]free|paleo|mediterranean|dash)\b",
+    re.IGNORECASE,
+)
 _LIFESTYLE_RE = re.compile(
     r"\b(?:exercise|activity|smoking|smoke|tobacco|alcohol|sleep|stress|"
     r"physical|weight loss|relaxation)\b", re.IGNORECASE,
@@ -235,19 +241,35 @@ _TEMPLATE_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 _MEDICATION_FIELD_RE = re.compile(
-    r"(?:^|[;\n])\s*(?:medications?|meds?)\s*:\s*([^;\n]+)",
+    r"(?:^|[;\n])\s*(?:(?:current|active|home|regular|daily)\s+)?"
+    r"(?:medications?|meds?|medication\s+list)\s*:\s*([^;\n]+)",
     re.IGNORECASE,
 )
 _NULL_MEDICATION_TOKENS = {
     "none", "n/a", "na", "unknown", "-", "no medications", "no current medications",
 }
 _NO_MEDICATIONS_DOCUMENTED_LINE = (
-    "No medications documented in supplied context, verify medication list with the clinic."
+    "No medications documented in supplied context — verify medication list with the clinic."
+)
+_NO_NEW_LABORATORY_LINE = (
+    "No new laboratory or diagnostic orders indicated today based on current documentation."
+)
+_NO_NEW_LABORATORY_ROUTINE_LINE = (
+    "No new laboratory or diagnostic orders indicated today; continue routine monitoring as previously scheduled."
 )
 _GENERIC_MEDICATION_SUMMARY_RE = re.compile(
     r"^\s*(?:continue|stay\s+on|keep|maintain|resume)?\s*"
     r"(?:adherence\s+to\s+)?(?:current|all|the|existing)?\s*"
     r"(?:medications?|meds?|medication\s+adherence|regimen)\b",
+    re.IGNORECASE,
+)
+_BANNED_MEDICATION_PHRASE_RE = re.compile(
+    r"\b(?:continue|maintain|stay\s+on|keep\s+taking|resume)\s+"
+    r"(?:adherence\s+to\s+|all\s+|the\s+|current\s+|existing\s+|regular\s+|your\s+|home\s+)*"
+    r"(?:current\s+|all\s+|existing\s+|the\s+|regular\s+)*"
+    r"(?:medications?|meds?|medication\s+adherence|regimen|medication\s+regimen)"
+    r"(?:\s+(?:as\s+prescribed|as\s+directed|per\s+prescription|and\s+supplements?|"
+    r"or\s+supplements?))?\b",
     re.IGNORECASE,
 )
 _MED_CHANGE_RE = re.compile(
@@ -428,7 +450,7 @@ def _split_filler_parts(item: str) -> List[str]:
 
 
 def _remove_plan_filler(items: List[str]) -> List[str]:
-    kept: List[str] = []
+    kept: list[str] = []
     for item in items:
         parts = _split_filler_parts(item)
         if not parts:
@@ -459,7 +481,7 @@ def _tests_in_item(item: str, names=None) -> List[str]:
 
 def _remove_completed_test_orders(items: List[str], completed_tests: List[str]) -> List[str]:
     completed = {name: _TEST_PATTERNS[name] for name in completed_tests}
-    kept: List[str] = []
+    kept: list[str] = []
     for item in items:
         if not (_tests_in_item(item, completed) and _ORDER_VERB_RE.search(item)):
             kept.append(item)
@@ -521,20 +543,263 @@ def _has_red_flags(items: List[str]) -> bool:
     return any(_RED_FLAG_RE.search(item) for item in items)
 
 
+def _is_no_medications_documented_line(text: str) -> bool:
+    normalized = re.sub(r"\s+", " ", str(text or "")).strip().rstrip(".").lower()
+    return normalized.startswith("no medications documented in supplied context")
+
+
+def _scrub_banned_medication_phrases(
+    items: list[str], documented_meds: list[str] | None = None
+) -> list[str]:
+    """Remove vague continuation phrases while preserving any concrete content.
+
+    Only reformats text already generated; it never adds a medication, dose, or
+    diagnosis. A clause that contains a real drug name/dose after the vague
+    phrase is kept (with the vague prefix removed) so per-drug content survives.
+    """
+    meds = list(documented_meds or [])
+    scrubbed: list[str] = []
+    for item in items:
+        kept_clauses: list[str] = []
+        for clause in _split_filler_parts(item):
+            if not _BANNED_MEDICATION_PHRASE_RE.search(clause):
+                kept_clauses.append(clause)
+                continue
+            cleaned = _BANNED_MEDICATION_PHRASE_RE.sub("", clause)
+            cleaned = re.sub(r"^\s*(?:and|or|,|;|:|-|—)\s*", "", cleaned)
+            cleaned = cleaned.strip(" ;,:.-")
+            if not cleaned:
+                continue
+            has_drug = bool(
+                _medication_names_in_item(cleaned)
+                or _DOSE_RE.search(cleaned)
+                or any(_item_mentions_medication(cleaned, med) for med in meds)
+            )
+            has_support = bool(
+                _MONITORING_RE.search(cleaned)
+                or _NUTRITION_RE.search(cleaned)
+                or _LIFESTYLE_RE.search(cleaned)
+                or _REFERRAL_RE.search(cleaned)
+                or _FOLLOW_UP_RE.search(cleaned)
+            )
+            if has_drug:
+                if not re.match(
+                    r"^(?:continue|adjust|increase|decrease|start|stop|hold|refill|change)\b",
+                    cleaned,
+                    re.IGNORECASE,
+                ):
+                    cleaned = f"Continue {cleaned}"
+                kept_clauses.append(cleaned)
+            elif has_support:
+                kept_clauses.append(cleaned)
+        if kept_clauses:
+            scrubbed.append("; ".join(dict.fromkeys(kept_clauses)))
+    return scrubbed
+
+
+def _concrete_support_labels(items: list[str]) -> set:
+    labels: set = set()
+    for item in items:
+        for clause in _split_item(str(item or ""), split_clauses=True):
+            clause = clause.strip()
+            if not clause:
+                continue
+            if _FOLLOW_UP_RE.search(clause) or _RED_FLAG_RE.search(clause):
+                continue
+            if _MONITORING_RE.search(clause):
+                labels.add("Monitoring")
+            if _NUTRITION_RE.search(clause):
+                labels.add("Nutrition")
+            if _LIFESTYLE_RE.search(clause):
+                labels.add("Lifestyle")
+    return labels
+
+
+def _has_active_or_former_smoking(text: str) -> bool:
+    lower = str(text or "").lower()
+    for match in re.finditer(r"\bsmok(?:er|ing)\b|\btobacco\b", lower):
+        prefix = lower[max(0, match.start() - 12):match.start()]
+        if any(
+            negated in prefix
+            for negated in ("non-", "non ", "never ", "denies ", "deny ", "no ", "not ")
+        ):
+            continue
+        return True
+    return False
+
+
+def _concrete_support_additions(
+    context_text: str,
+    assessment_text: str = "",
+    existing_items: list[str] | None = None,
+) -> list[str]:
+    """Return conservative, chart-grounded Monitoring/Nutrition/Lifestyle lines.
+
+    The goal is only to ensure the support category is not pure boilerplate.
+    Conditions come from the supplied context/assessment; no new diagnosis,
+    medication, dose, or test is introduced.
+    """
+    existing = list(existing_items or [])
+    labels = _concrete_support_labels(existing)
+    combined = f"{context_text or ''}\n{assessment_text or ''}"
+    lower = combined.lower()
+
+    def present(pattern: str) -> bool:
+        for match in re.finditer(pattern, lower, re.IGNORECASE):
+            prefix = lower[max(0, match.start() - 18):match.start()]
+            segment = re.split(r"[.;,]", prefix)[-1]
+            if re.search(
+                r"\b(?:no|not|never|denies|deny|without|non|negative)\b",
+                segment,
+                re.IGNORECASE,
+            ):
+                continue
+            return True
+        return False
+
+    additions: list[str] = []
+
+    def add(label: str, text: str) -> None:
+        if label in labels:
+            return
+        labels.add(label)
+        additions.append(text)
+
+    heart_failure = present(
+        r"heart\s+failure|\bhfpef\b|\bhfref\b|furosemide|spironolactone|\bbnp\b"
+    )
+    hypertension = present(r"hypertension|\bhtn\b|blood\s+pressure|\bbp\b")
+    diabetes = present(
+        r"diabet|hyperglyc|metformin|insulin|empagliflozin|glipizide|semaglutide"
+    )
+    hyperlipidemia = present(
+        r"hyperlipid|cholesterol|statin|atorvastatin|rosuvastatin|simvastatin"
+    )
+    thyroid = present(r"hypothyroid|levothyroxine|synthroid")
+    respiratory = present(r"asthma|copd|inhaler|albuterol|wheez")
+    migraine = present(r"migraine|headache")
+    mood = present(r"depress|anxiety|mood|sertraline|escitalopram|sleep")
+    ckd = present(r"chronic\s+kidney|\bckd\b")
+    smoking = _has_active_or_former_smoking(lower)
+    fatigue = present(r"fatigue|tired|dizz|lightheaded|presyncope")
+
+    if heart_failure:
+        add(
+            "Monitoring",
+            "Record daily weight and report a gain of more than 2-3 lb in one day or 5 lb in one week.",
+        )
+        add(
+            "Nutrition",
+            "Maintain the documented fluid and salt restriction and report rapid swelling.",
+        )
+    if hypertension:
+        add(
+            "Monitoring",
+            "Keep a home blood pressure log with morning and evening readings and bring it to each visit.",
+        )
+    if diabetes:
+        add(
+            "Monitoring",
+            "Continue a fasting and post-meal glucose log and review the trends at each visit.",
+        )
+    if respiratory:
+        add(
+            "Monitoring",
+            "Log daily rescue inhaler use and peak flow if available; report increasing use promptly.",
+        )
+    if thyroid:
+        add(
+            "Monitoring",
+            "Keep a symptom diary of energy and bowel habits for review at each visit.",
+        )
+    if migraine:
+        add(
+            "Monitoring",
+            "Keep a headache diary of frequency, triggers, and medication use.",
+        )
+    if fatigue:
+        add(
+            "Monitoring",
+            "Keep a symptom diary of fatigue and dizziness, including position changes and falls.",
+        )
+    if diabetes:
+        add(
+            "Nutrition",
+            "Limit refined carbohydrates and sugar-sweetened beverages; choose high-fiber foods.",
+        )
+    if hyperlipidemia:
+        add(
+            "Nutrition",
+            "Choose heart-healthy foods low in saturated fat and fried foods.",
+        )
+    if ckd:
+        add(
+            "Nutrition",
+            "Follow the documented renal nutrition plan and avoid high-sodium foods.",
+        )
+    if smoking:
+        add(
+            "Lifestyle",
+            "Continue smoking cessation and avoid secondhand smoke.",
+        )
+    if diabetes:
+        add(
+            "Lifestyle",
+            "Aim for regular physical activity and maintain a healthy weight; discuss an exercise plan at each visit.",
+        )
+    if respiratory:
+        add(
+            "Lifestyle",
+            "Avoid tobacco smoke and other respiratory irritants.",
+        )
+    if mood:
+        add(
+            "Lifestyle",
+            "Maintain a regular sleep schedule and log mood and stress daily.",
+        )
+    if not labels.intersection({"Monitoring", "Nutrition", "Lifestyle"}) and combined.strip():
+        additions.append(
+            "Keep a daily symptom and vital-sign log and bring it to each visit."
+        )
+    return additions[:4]
+
+
+def _unnegated_search(text: str, pattern) -> bool:
+    """Match a pattern unless it appears inside a negated clause/list."""
+    lower = str(text or "").lower()
+    matches = (
+        pattern.finditer(lower)
+        if hasattr(pattern, "finditer")
+        else re.finditer(pattern, lower, re.IGNORECASE)
+    )
+    for match in matches:
+        prefix = lower[max(0, match.start() - 80):match.start()]
+        segment = re.split(r"[.;]", prefix)[-1]
+        segment = re.split(r"\b(?:but|however|yet)\b", segment)[-1]
+        if re.search(
+            r"\b(?:no|not|never|denies|deny|without|negative)\b",
+            segment,
+            re.IGNORECASE,
+        ):
+            continue
+        return True
+    return False
+
+
 def _is_acute_context(context_text: str) -> bool:
-    lower = str(context_text or "").lower()
     return bool(
-        _ACUTE_CHEST_RE.search(lower)
-        or _ACUTE_CARDIOVASCULAR_RESULT_RE.search(lower)
-        or _ACUTE_RESPIRATORY_RE.search(lower)
+        _unnegated_search(context_text, _ACUTE_CHEST_RE)
+        or _unnegated_search(context_text, _ACUTE_CARDIOVASCULAR_RESULT_RE)
+        or _unnegated_search(context_text, _ACUTE_RESPIRATORY_RE)
     )
 
 
 def _red_flag_line(context_text: str) -> str:
-    lower = str(context_text or "").lower()
-    if _ACUTE_CHEST_RE.search(lower) or _ACUTE_CARDIOVASCULAR_RESULT_RE.search(lower):
+    if _unnegated_search(context_text, _ACUTE_CHEST_RE) or _unnegated_search(
+        context_text, _ACUTE_CARDIOVASCULAR_RESULT_RE
+    ):
         return "Seek immediate emergency care for recurrent or worsening chest discomfort, acute shortness of breath, syncope, or severe symptoms."
-    if _ACUTE_RESPIRATORY_RE.search(lower):
+    if _unnegated_search(context_text, _ACUTE_RESPIRATORY_RE):
         return "Seek immediate emergency care for worsening dyspnea or severe respiratory distress."
     return "Return or seek care promptly for worsening of the documented symptoms."
 
@@ -543,6 +808,27 @@ def _follow_up_line(context_text: str) -> str:
     if _is_acute_context(context_text):
         return "Seek immediate emergency care now; do not wait for a routine interval follow-up."
     return "Follow up in 1-2 weeks or as scheduled to review results and symptom status."
+
+
+def _replace_inadequate_red_flags(
+    support_items: list[str], context_text: str
+) -> list[str]:
+    """Replace generic return advice with acute-specific precautions when needed."""
+    if not _is_acute_context(context_text):
+        return support_items
+    if any("Seek immediate emergency care" in item for item in support_items):
+        return support_items
+    kept: list[str] = []
+    for item in support_items:
+        clauses = [
+            clause.strip()
+            for clause in _split_item(item, split_clauses=True)
+            if clause.strip() and not _RED_FLAG_RE.search(clause)
+        ]
+        if clauses:
+            kept.append("; ".join(clauses))
+    kept.append(_red_flag_line(context_text))
+    return kept
 
 
 def _normalize_dose_token(token: str) -> str:
@@ -589,11 +875,33 @@ def _medication_name_key(medication: str) -> str:
     return words[0].lower() if words else ""
 
 
+_MEDICATION_FORM_WORDS = {
+    "insulin", "inhaler", "inhalers", "nasal", "spray", "tablet", "tablets",
+    "capsule", "capsules", "solution", "suspension", "injection", "pen",
+    "cream", "ointment", "patch", "drops", "sliding", "scale", "with",
+    "meals", "daily", "nightly", "weekly", "morning", "evening", "bid",
+    "tid", "qid", "qd", "qhs", "prn", "mg", "mcg", "units", "unit", "iu",
+    "ml", "po", "iv", "im", "subcutaneous", "oral", "topical", "as",
+    "needed", "and", "or", "for", "the", "of", "per", "dose", "doses",
+}
+
+
+def _medication_distinctive_tokens(medication: str) -> list[str]:
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9-]+", str(medication or "").lower())
+    return [
+        token for token in tokens
+        if token not in _MEDICATION_FORM_WORDS and len(token) >= 3
+    ]
+
+
 def _item_mentions_medication(item: str, medication: str) -> bool:
     text = str(item or "").lower()
     documented = str(medication or "").strip().lower()
     if documented and documented in text:
         return True
+    tokens = _medication_distinctive_tokens(documented)
+    if tokens:
+        return all(token in text for token in tokens)
     match = _MEDICATION_NAME_RE.search(documented)
     return bool(match and match.group(0).lower() in text)
 
@@ -808,8 +1116,17 @@ def _relevant_order_lines(
     existing = set(_ordered_tests(existing_items or [], completed_tests or []))
     lines: List[str] = []
 
+    def already_completed(test_name: str) -> bool:
+        if test_name in completed:
+            return True
+        if test_name == "BMP" and "CMP" in completed:
+            return True
+        if test_name == "CMP" and "BMP" in completed:
+            return True
+        return False
+
     def add_order(test_name: str, rationale: str) -> None:
-        if test_name in completed or test_name in existing:
+        if already_completed(test_name) or test_name in existing:
             return
         line = f"Order {test_name} {rationale.rstrip('.')}."
         if line not in lines:
@@ -1020,11 +1337,13 @@ def _finalize_scribe_note(
         if not filtered:
             continue
         cleaned = filtered[0]
-        if cleaned.rstrip(".") == _NO_MEDICATIONS_DOCUMENTED_LINE.rstrip("."):
+        if _is_no_medications_documented_line(cleaned):
             if not documented_meds:
                 kept_items.append((original_key or "medication", cleaned))
             continue
-        is_medication = original_key == "medication" or _looks_like_medication_item(cleaned)
+        is_medication = original_key == "medication" or (
+            not original_key and _looks_like_medication_item(cleaned)
+        )
         if is_medication and _is_generic_medication_summary(cleaned):
             continue
         if is_medication:
@@ -1065,6 +1384,11 @@ def _finalize_scribe_note(
     for original_key, item in kept_items:
         buckets[original_key or _route_plan_item(item)].append(item)
 
+    for key in _PLAN_CATEGORY_KEYS:
+        buckets[key] = _scrub_banned_medication_phrases(
+            buckets[key], documented_meds
+        )
+
     buckets["medication"].extend(
         _missing_medication_lines(buckets["medication"], documented_meds, context_text)
     )
@@ -1076,15 +1400,25 @@ def _finalize_scribe_note(
     buckets["diagnostic"].extend(
         _relevant_order_lines(context_text, completed_tests, existing_items)
     )
-    buckets["diagnostic"] = list(dict.fromkeys(buckets["diagnostic"]))
+    buckets["diagnostic"] = [
+        item for item in dict.fromkeys(buckets["diagnostic"])
+        if item.strip() and not _is_plan_filler(item) and not _is_bare_plan_label(item)
+    ]
+    if not buckets["diagnostic"]:
+        buckets["diagnostic"].append(_NO_NEW_LABORATORY_LINE)
 
-    support_items = list(buckets["support"])
+    support_items = _replace_inadequate_red_flags(
+        list(buckets["support"]), context_text
+    )
     needs_follow_up = not _has_follow_up(support_items)
     needs_red_flags = not _has_red_flags(support_items)
     if needs_follow_up:
         support_items.append(_follow_up_line(context_text))
     if needs_red_flags:
         support_items.append(_red_flag_line(context_text))
+    support_items.extend(
+        _concrete_support_additions(context_text, note.assessment, support_items)
+    )
     buckets["support"] = _group_support_items(support_items)
     note.plan = _build_standard_plan(buckets)
     return note
@@ -1117,11 +1451,16 @@ SYSTEM_PROMPT = """You are an expert medical scribe. Output ONLY valid JSON with
 2. Repeat the same structure for every additional problem; lead with the acute/primary symptom when present. Use "suspected / rule-out" for unconfirmed acute problems.
 RULE: Every numbered item must contain all three parts: condition/problem, status/acuity in parentheses, and evidence + reasoning from supplied context. Keep semicolon-linked reasoning inside the same item when it explains that problem; never split one problem into disconnected micro-fragments. Forbidden shallow fragments: "Prediabetes" when HbA1c ≥ 6.5%, "RRR - Hypothyroidism", or plan/order text such as "No new medications or supplements". HbA1c ≥ 6.5% is diabetes — never prediabetes, never hypoglycemia, and never an ungrounded diagnosis. NO CIRCULAR REASONING: never restate the condition as its own explanation. Never inline ICD code tags in assessment text (e.g., "(code I20.9)"). Never label encounter symptoms "Unexplained". Never invent diagnoses/labels absent from context (e.g., obesity), never assert unsupported cardiac diagnoses/ischemia, and never say "no cardiovascular risk factors" when hypertension, hyperlipidemia, diabetes, smoking, or CKD are present. No paragraphs.
 
-=== PLAN — EXACTLY 3 NUMBERED CATEGORIES ===
-1. Medication Prescription (Pharmacy & Insurance): <For every medication addressed: explicit action = Continue or Change/Adjust (dose/schedule/regimen) or Start or Stop/Hold; exact drug name + dose/schedule/route strictly grounded in Patient Context or visit_context; clear clinical reason (e.g., maintaining BP/glycemic/lipid/thyroid/COPD control per chart/vitals/labs, or a specific reason for a dose change/discontinuation grounded in supplied context). For any proposed dose change, state physician verification/adjustment. NEVER write vague "Continue adherence to medications" or "Continue current medications" when specific meds exist; never leave this category blank — if no meds are documented, say so. No repeated category prefix in items>.
-2. Laboratory & Diagnostic Orders (Exam Centers): <Only new clinically relevant labs/imaging/exams not already completed/reported today; each needs concrete test/exam name + brief grounded rationale (persistent/worsening symptoms, monitoring chronic disease/therapy, or ruling out secondary causes). Mention reviewing specific documented results only when those tests are actually present in context and directly relevant. NEVER re-order completed tests and NEVER emit generic "Review the documented <list> result(s) with the clinic/provider" boilerplate or dump unrequested panels>.
-3. Patient Support & Guidance (Monitoring, Nutrition, Lifestyle & Precautions): <grounded sub-topic labels for Monitoring / Nutrition / Lifestyle / Referrals, then explicit follow-up timing and red-flag precautions. Use urgent/immediate emergency care rather than routine 1-2 week follow-up for acute chest pain, suspected ACS, elevated troponin, ischemic ECG changes, or severe acute respiratory distress>.
-RULE: Use ONLY these 3 top-level numbers; do not add a 4th category. No category/section label may be repeated inside its own item. Banned filler, including after a semicolon: "No new medications or tests needed", "No further lab/exam orders needed", "Not needed as no new tests ordered today", "No new medications or supplements", "No specific action", vague "consider ...". Never invent medications, doses, diets, tests, referrals, or conditions.
+=== PLAN — EXACTLY 3 NUMBERED CATEGORIES (ALL THREE REQUIRED) ===
+1. Medication Prescription (Pharmacy & Insurance): Every medication in Patient Context or Visit Context needs ITS OWN line in this exact format: [Action] [Drug name] [dose] [schedule/route] — clinical reason: [specific reason grounded in chart]. Allowed actions ONLY: Continue, Adjust, Increase, Decrease, Start, Stop, Hold, Refill. Mention a charted prior intolerance/special note in the reason (e.g., ACE inhibitor cough). For any proposed dose change, state physician verification/adjustment.
+   CORRECT: "Continue Metformin 500mg BID — clinical reason: maintain glycemic control with documented HbA1c 7.8%."
+   CORRECT: "Adjust Lisinopril from 10mg daily to 20mg daily — clinical reason: BP 150/94 above goal; physician verification/adjustment required for dose change."
+   CORRECT: "Continue Atorvastatin 20mg nightly — clinical reason: maintain lipid control with documented LDL 118."
+   FORBIDDEN — never write any form of: "Continue adherence to medications", "Continue current medications", "Continue medications as prescribed", "Continue all medications", "Continue existing regimen" alone.
+   If no medications are documented, write exactly: "No medications documented in supplied context — verify medication list with the clinic."
+2. Laboratory & Diagnostic Orders (Exam Centers): MUST NEVER be empty. If new labs/imaging are clinically indicated, list each concrete test/exam + short grounded rationale (persistent/worsening symptoms, monitoring chronic disease/therapy, or ruling out secondary causes). If none are needed, write exactly one grounded statement: "No new laboratory or diagnostic orders indicated today based on current documentation." OR "No new laboratory or diagnostic orders indicated today; continue routine monitoring as previously scheduled." Mention reviewing specific documented results only when those tests are actually present in context and directly relevant. NEVER re-order completed tests and NEVER emit generic "Review the documented <list> result(s) with the clinic/provider" boilerplate or dump unrequested panels.
+3. Patient Support & Guidance (Monitoring, Nutrition, Lifestyle & Precautions): MUST be concrete and patient-specific, not boilerplate. Include at least three of: Monitoring (daily weights for HF, home BP log for hypertension, glucose log for diabetes, symptom diary for fatigue/dizziness), Nutrition (salt/fluid/carbohydrate guidance), Lifestyle (activity, smoking, sleep, weight), Follow-up (specific interval), Red flags/return precautions tied to the actual chief complaint and conditions. Use grounded sub-topic labels for Monitoring / Nutrition / Lifestyle / Referrals. Use urgent/immediate emergency care rather than routine 1-2 week follow-up for acute chest pain, suspected ACS, elevated troponin, ischemic ECG changes, or severe acute respiratory distress. Do NOT output only "Follow up in 1-2 weeks" plus a generic chest-pain red-flag list when the complaint is fatigue/dizziness.
+RULE: Use ONLY these 3 top-level numbers; all three must be present and non-empty; do not add a 4th category. No category/section label may be repeated inside its own item. Banned filler, including after a semicolon: "No new medications or tests needed", "No further lab/exam orders needed", "Not needed as no new tests ordered today", "No new medications or supplements", "No specific action", vague "consider ...". Never invent medications, doses, diets, tests, referrals, or conditions.
 
 === DATA DISCIPLINE & PRIORITY ===
 - Short honest note beats complete invented one. Never pad. Only assert what data supports. Missing? Say so ("no examination documented today", "duration not specified", "no prior value for comparison"). Never assume duration, severity, laterality, count not in chart. Never carry number from different value type. Never infer symptom patient didn't report and no exam documented.
@@ -1172,11 +1511,16 @@ ASSESSMENT — NUMBERED LIST FIRST:
 2. Repeat the same structure for each additional problem; put the acute/primary symptom first. Use "suspected / rule-out" for unconfirmed acute problems.
 RULE: Every item needs condition/problem + status/acuity in parentheses + evidence and reasoning from context. Keep one problem's semicolon-linked clinical reasoning in the same numbered item; no disconnected micro-fragments. Forbidden shallow fragments: "Prediabetes" when HbA1c ≥ 6.5%, "RRR - Hypothyroidism", or plan/order text like "No new medications or supplements". HbA1c ≥ 6.5% = diabetes; never prediabetes, hypoglycemia, or an ungrounded diagnosis. No circular reasoning. Never inline ICD code tags (e.g., "(code I20.9)"). Never label symptoms "Unexplained". Never invent diagnoses/labels (e.g., obesity), assert unsupported cardiac diagnoses/ischemia, or say "no cardiovascular risk factors" when HTN, hyperlipidemia, diabetes, smoking, or CKD are present. No paragraphs.
 
-PLAN — EXACTLY 3 NUMBERED CATEGORIES:
-1. Medication Prescription (Pharmacy & Insurance): <Every medication needs explicit Continue/Change-Adjust/Start/Stop-Hold action + drug name/dose/schedule/route from context + clinical reason (BP/glycemic/lipid/thyroid/COPD control or grounded change rationale); note physician verification/adjustment for dose changes. NEVER use vague "Continue adherence to medications" or "Continue current medications" when specific meds exist; never leave blank; if no meds documented, say so>.
-2. Laboratory & Diagnostic Orders (Exam Centers): <New relevant labs/exams only, each with concrete name + grounded rationale; mention result review only for specific documented, directly relevant tests; never reorder completed tests; never emit generic "Review the documented <list> result(s) with the clinic/provider" boilerplate>.
-3. Patient Support & Guidance (Monitoring, Nutrition, Lifestyle & Precautions): <grounded Monitoring/Nutrition/Lifestyle/Referrals sub-labels; explicit follow-up timing and red flags; urgent/immediate emergency care rather than routine 1-2 week follow-up for acute chest pain, suspected ACS, elevated troponin, ischemic ECG changes, or severe acute respiratory distress>.
-RULE: Use ONLY these 3 top-level numbers. Never repeat a category/section label inside an item. Banned filler: "No new medications or tests needed", "No further lab/exam orders needed", "Not needed as no new tests ordered today", "No new medications or supplements", "No specific action", vague "consider ...". Never invent meds/doses/diets/tests/referrals/conditions.
+PLAN — EXACTLY 3 NUMBERED CATEGORIES (ALL THREE REQUIRED):
+1. Medication Prescription (Pharmacy & Insurance): Every medication in Patient Context or Visit Context needs its own line: [Action] [Drug name] [dose] [schedule/route] — clinical reason: [specific grounded reason]. Allowed actions ONLY: Continue, Adjust, Increase, Decrease, Start, Stop, Hold, Refill. Note a charted prior intolerance in the reason; state physician verification/adjustment for dose changes.
+   CORRECT: "Continue Metformin 500mg BID — clinical reason: maintain glycemic control with documented HbA1c 7.8%."
+   CORRECT: "Adjust Lisinopril from 10mg daily to 20mg daily — clinical reason: BP 150/94 above goal; physician verification/adjustment required for dose change."
+   CORRECT: "Continue Atorvastatin 20mg nightly — clinical reason: maintain lipid control with documented LDL 118."
+   FORBIDDEN — never write any form of: "Continue adherence to medications", "Continue current medications", "Continue medications as prescribed", "Continue all medications", "Continue existing regimen" alone.
+   If no medications are documented, write exactly: "No medications documented in supplied context — verify medication list with the clinic."
+2. Laboratory & Diagnostic Orders (Exam Centers): MUST NEVER be empty. If new labs/exams are indicated, give each concrete name + grounded rationale; otherwise write exactly one of: "No new laboratory or diagnostic orders indicated today based on current documentation." OR "No new laboratory or diagnostic orders indicated today; continue routine monitoring as previously scheduled." Mention result review only for specific documented, directly relevant tests; never reorder completed tests; never emit generic "Review the documented <list> result(s) with the clinic/provider" boilerplate.
+3. Patient Support & Guidance (Monitoring, Nutrition, Lifestyle & Precautions): Concrete and patient-specific, not boilerplate. Cover at least three of Monitoring (HF daily weights, hypertension home BP log, diabetes glucose log, fatigue/dizziness symptom diary), Nutrition (salt/fluid/carbohydrate), Lifestyle (activity, smoking, sleep, weight), Follow-up (specific interval), and Red flags tied to the actual complaint. Use grounded Monitoring/Nutrition/Lifestyle/Referrals sub-labels; urgent/immediate emergency care rather than routine 1-2 week follow-up for acute chest pain, suspected ACS, elevated troponin, ischemic ECG changes, or severe acute respiratory distress. Do NOT output only "Follow up in 1-2 weeks" plus a generic chest-pain red-flag list when the complaint is fatigue/dizziness.
+RULE: Use ONLY these 3 top-level numbers; all three must be present and non-empty. Never repeat a category/section label inside an item. Banned filler: "No new medications or tests needed", "No further lab/exam orders needed", "Not needed as no new tests ordered today", "No new medications or supplements", "No specific action", vague "consider ...". Never invent meds/doses/diets/tests/referrals/conditions.
 
 DATA DISCIPLINE:
 - Short honest note beats complete invented one. Only assert what data supports. Missing? Say so. Never assume duration/severity/laterality/count not in chart.
